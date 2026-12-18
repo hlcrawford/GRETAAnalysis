@@ -2,15 +2,12 @@
 #define __GRETA_TRACKING_DEBUG_H
 
 /**
- * Tracking debug prints for readGreta / GretaTracking.
+ * Tracking debug prints for GretaTracking / trackGreta.
  *
  * Enable at build time:
- *   scons TRACK_DEBUG=1 readGreta
+ *   scons TRACK_DEBUG=1 trackGreta
  *
  * When disabled, all GretaTrackDbg* calls compile to no-ops.
- *
- * Verbose per-event trace prints only when mode-2 has > 10 crystals
- * (see GretaTrackDbgSetMode2CrystalMult).
  */
 
 #ifdef GRETA_TRACK_DEBUG
@@ -20,10 +17,6 @@
 
 class g2OUT;
 class GretaTrackedEvent;
-
-/** Enable verbose stderr trace for this event if nMode2Crystals > 10. */
-void GretaTrackDbgSetMode2CrystalMult(unsigned nMode2Crystals);
-bool GretaTrackDbgIsVerbose();
 
 void GretaTrackDbgSetEventLabel(unsigned long long label);
 void GretaTrackDbgPrintG2Input(const g2OUT &g2Out);
@@ -35,8 +28,6 @@ void GretaTrackDbgPrintTrackedOutput(int trackStatus, const GretaTrackedEvent &t
 
 #else
 
-#define GretaTrackDbgSetMode2CrystalMult(n) ((void)(n))
-#define GretaTrackDbgIsVerbose() (false)
 #define GretaTrackDbgSetEventLabel(label) ((void)(label))
 #define GretaTrackDbgPrintG2Input(g2Out) ((void)(g2Out))
 #define GretaTrackDbgPrintPackedInput(n, gd, pl) ((void)(n), (void)(gd), (void)(pl))

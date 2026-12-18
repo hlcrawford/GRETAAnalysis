@@ -36,7 +36,7 @@ struct GretaTrackingWorkspace {
   void ResetPairProd();  /* clears nPairProd */
 };
 
-/** Active workspace for tracking TU (thread_local; default workspace for single-threaded readGreta). */
+/** Active workspace for tracking TU (thread_local). */
 GretaTrackingWorkspace *GretaTrackingActiveWorkspace();
 GretaTrackingWorkspace *GretaTrackingSetActiveWorkspace(GretaTrackingWorkspace *ws);
 

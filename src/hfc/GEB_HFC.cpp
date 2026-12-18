@@ -125,7 +125,7 @@ int main(int argc, char** argv) {
   int EvtCount=0;
   BYTE cBuf[8*16382];
   gebData aGeb;
-  HFC hfc_list(500*8192, out);
+  HFC hfc_list(200*8192, out);
   // 972: strange mode 2 with mem depth 40*8192 needed
   
   bool success=true;

@@ -438,17 +438,6 @@ TVector3 rotationMatrix::crys2Lab(Int_t crystalID, TVector3 xyz) {
 
   crystalNumber -= 1; // Crystal numbers need to be 0..3
 
-  if (crystalID > 40 && crystalID <=80) {
-    if (crystalNumber == 0) { crystalNumber = 2; }
-    else if (crystalNumber == 1) { crystalNumber = 3; }
-    else if (crystalNumber == 2) { crystalNumber = 0; }
-    else if (crystalNumber == 3) { crystalNumber = 1; }
-  }
-
-  //  if (crystalID == 22) {
-  //  printf("xyz Original %f, %f, %f\n", xyz.X(), xyz.Y(), xyz.Z());
-  // }
-  
   TVector3 xyzLab;
   xyzLab.SetX((Double_t)((crmat[detectorPosition][crystalNumber][0][0] * xyz.X()) +
 			 (crmat[detectorPosition][crystalNumber][0][1] * xyz.Y()) +
@@ -786,6 +775,9 @@ void GRETA::Initialize(controlVariables *ctrl) {
     eventCnt[i] = 0;
     mode3TooLong[i] = 0;
   }
+  for (Int_t i=0; i<500; i++) {
+    typeCnt[i] = 0;
+  }
   
 }
 
@@ -1034,7 +1026,7 @@ Int_t GRETA::getMode2(FILE *inf, Int_t evtLength, Int_t subType) {
   }
   
   g2X.Reset();
-  g2X.id = subType;
+  g2X.id = ipmsg.id;
   // g2X.trigSrc = ntohs(ipmsg.trig_src);
   g2X.timestamp = ipmsg.timestamp;
   // g2X.pileup = ntoh64((uint64_t)ipmsg.pileup);
@@ -1048,20 +1040,20 @@ Int_t GRETA::getMode2(FILE *inf, Int_t evtLength, Int_t subType) {
     }
   }
   
-  g2X.t0 = ipmsg.t0;
-  g2X.sub_t0 = ipmsg.sub_t0;
-  g2X.t_led_core = ipmsg.t_led_core;
-  g2X.t_cfd_core = ipmsg.t_cfd_core;
+  //  g2X.t0 = ntohs(wform.t0);
+  //  g2X.subt0 = ntohs(wform.sub_t0);
+  //  g2X.tLEDCore = ntohs(wform.t_led_core);
+  //  g2X.tCFDCore = ntohs(wform.t_cfd_core);
   //  g2X.tLEDFirst = ntohs(wform.t_led_first);
   g2X.num_fits = ipmsg.num_fits;
-  g2X.trig_src = ipmsg.trig_src;
+
+  
   
   Int_t ipIndex = 0;
   Int_t maxIndex = -1; Double_t maxE =  0;
   for (Int_t i=0; i<ipmsg.num_fits; i++) {
     const intPtFit &fit = intPtFits[i];
     g2X.errorCode = fit.errorCode;
-    // if (subType==22) { printf("error code %d, inpts %d, chisq %f\n", g2X.errorCode, fit.num_interactions, fit.chisq); }
     for (Int_t j=0; j<fit.num_interactions; j++) {
       g2Xip.Clear();
       g2Xip.ir = (intpts[ipIndex].ir);
@@ -1076,9 +1068,10 @@ Int_t GRETA::getMode2(FILE *inf, Int_t evtLength, Int_t subType) {
       g2X.intPts.push_back(g2Xip);
       ipIndex++;
       if (DEBUG) {
-	printf("ip%d -- %f %f %f %f\n", ipIndex-1, g2Xip.xyzCrystal.X(), g2Xip.xyzCrystal.Y(), g2Xip.xyzCrystal.Z(), g2Xip.e);
+	printf("ip%d -- %d - %f %f %f %f\n", ipIndex-1, g2Xip.seg, g2Xip.xyzCrystal.X(), g2Xip.xyzCrystal.Y(), g2Xip.xyzCrystal.Z(), g2Xip.e);
       }
     }
+    if (DEBUG) { cin.get(); }
   }
 
   /* doppler filled once per coincidence in applyDopplerCorrection() */

@@ -1,22 +1,11 @@
-CC = g++
-
-FLAG = -O3 -g
-RUNFILE = GEB_HFC
-
-OBJFILES = GEB_HFC.o HFC.o
+# Build GEB_HFC with SCons from the repo root (one binary: ./GEB_HFC).
+# Do not build a second copy under src/hfc/.
 
 .PHONY: all clean
 
-all: $(RUNFILE)
-
-$(RUNFILE): $(OBJFILES)
-	$(CC) $(FLAG) $(OBJFILES) -o $(RUNFILE)
-
-GEB_HFC.o: GEB_HFC.cpp HFC.h ntoh64.h global.h
-	$(CC) $(FLAG) -c GEB_HFC.cpp
-
-HFC.o: HFC.cpp HFC.h ntoh64.h global.h
-	$(CC) $(FLAG) -c HFC.cpp
+all:
+	cd ../.. && scons GEB_HFC
 
 clean:
-	rm -f $(RUNFILE) $(OBJFILES)
+	cd ../.. && scons -c GEB_HFC
+	rm -f *.o GEB_HFC

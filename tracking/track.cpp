@@ -1996,8 +1996,7 @@ trackEvent (float target_pos[3],        /* external beam interaction position */
   findClusters (shellhit);
 
 #ifdef GRETA_TRACK_DEBUG
-  if (GretaTrackDbgIsVerbose())
-    GretaTrackDbgPrintShellHits("after findClusters", shellhit);
+  GretaTrackDbgPrintShellHits("after findClusters", shellhit);
 #endif
 
   /* debug print the shell hit/ with clustering? */
@@ -2053,8 +2052,7 @@ trackEvent (float target_pos[3],        /* external beam interaction position */
   *nClusters = shellhit->NumClusters;
 
 #ifdef GRETA_TRACK_DEBUG
-  if (GretaTrackDbgIsVerbose())
-    GretaTrackDbgPrintClusters("after transferClusters", *nClusters, Clstr);
+  GretaTrackDbgPrintClusters("after transferClusters", *nClusters, Clstr);
 #endif
 
   if (Pars.nprint > 0)
@@ -2567,8 +2565,7 @@ trackEvent (float target_pos[3],        /* external beam interaction position */
 #endif
 
 #ifdef GRETA_TRACK_DEBUG
-  if (GretaTrackDbgIsVerbose())
-    GretaTrackDbgPrintClusters("trackEvent exit (final clusters)", *nClusters, Clstr);
+  GretaTrackDbgPrintClusters("trackEvent exit (final clusters)", *nClusters, Clstr);
 #endif
 
   /* done */

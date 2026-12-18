@@ -76,7 +76,7 @@ void GretaTrackStatsPrintSummary(FILE *out)
 	  "  mode-2 crystals (g2, all):         %llu  (%.2f per coincidence)\n"
 	  "  mode-2 crystals with intPts:       %llu  (%.2f per coincidence)\n"
 	  "  crystals packed for trackEvent:    %llu\n"
-	  "  tracked gammas written (tracked branch): %llu  (%.2f per coincidence)\n"
+	  "  tracked gammas written (gtrack):   %llu  (%.2f per coincidence)\n"
 	  "  coincidences with zero gammas:     %llu  (%.1f%%)\n"
 	  "  coincidences trackReturnCode!=0:   %llu  (%.1f%%)\n"
 	  "  tracked gammas / mode-2 crystals:  %.3f\n"
@@ -114,7 +114,6 @@ namespace {
 
 unsigned long long s_evtLabel = 0;
 unsigned s_evtSeq = 0;
-bool s_verbose = false;
 
 void banner(const char *title)
 {
@@ -131,13 +130,6 @@ void rule() { fprintf(stderr, "-------------------------------------------------
 
 }  // namespace
 
-void GretaTrackDbgSetMode2CrystalMult(unsigned nMode2Crystals)
-{
-  s_verbose = (nMode2Crystals > 15);
-}
-
-bool GretaTrackDbgIsVerbose() { return s_verbose; }
-
 void GretaTrackDbgSetEventLabel(unsigned long long label)
 {
   s_evtLabel = label;
@@ -146,7 +138,6 @@ void GretaTrackDbgSetEventLabel(unsigned long long label)
 
 void GretaTrackDbgPrintG2Input(const g2OUT &g2Out)
 {
-  if (!s_verbose) return;
   banner("Mode-2 input (g2OUT) — per crystal before packing");
   const UInt_t nx = (UInt_t)g2Out.xtals.size();
   fprintf(stderr, "  crystals in coincidence: %u\n", nx);
@@ -173,7 +164,6 @@ void GretaTrackDbgPrintG2Input(const g2OUT &g2Out)
 
 void GretaTrackDbgPrintPackedInput(int nCrystals, GEBDATA *gd, PAYLOAD *pl)
 {
-  if (!s_verbose) return;
   banner("Packed TRACK_STRUCT input (sent to trackEvent)");
   fprintf(stderr, "  crystals with hits sent to trackEvent: %d\n", nCrystals);
   fprintf(stderr, "  target (mm, from Pars): (%.2f, %.2f, %.2f)  [negated in GretaTrackingRun]\n",
@@ -197,7 +187,7 @@ void GretaTrackDbgPrintPackedInput(int nCrystals, GEBDATA *gd, PAYLOAD *pl)
 
 void GretaTrackDbgPrintShellHits(const char *stage, const SHELLHIT *shellhit)
 {
-  if (!s_verbose || !shellhit) return;
+  if (!shellhit) return;
   fprintf(stderr, "\n--- Shell hits / clustering [%s] ---\n", stage);
   fprintf(stderr, "  nhit=%d  NumClusters=%d\n", shellhit->nhit, shellhit->NumClusters);
   for (int j = 0; j < shellhit->nhit; j++) {
@@ -212,7 +202,6 @@ void GretaTrackDbgPrintShellHits(const char *stage, const SHELLHIT *shellhit)
 
 void GretaTrackDbgPrintClusters(const char *stage, int nClusters, CLUSTER_INTPTS clstr[])
 {
-  if (!s_verbose) return;
   fprintf(stderr, "\n--- Clusters [%s]  nClusters=%d ---\n", stage, nClusters);
   for (int ic = 0; ic < nClusters; ic++) {
     const CLUSTER_INTPTS &c = clstr[ic];
@@ -231,7 +220,7 @@ void GretaTrackDbgPrintClusters(const char *stage, int nClusters, CLUSTER_INTPTS
 
 void GretaTrackDbgPrintPairProduction(int npp)
 {
-  if (!s_verbose || npp <= 0) return;
+  if (npp <= 0) return;
   fprintf(stderr, "\n--- Pair-production candidates (npp=%d) ---\n", npp);
   for (int i = 0; i < npp; i++) {
     fprintf(stderr,
@@ -243,7 +232,6 @@ void GretaTrackDbgPrintPairProduction(int npp)
 
 void GretaTrackDbgPrintTrackedOutput(int trackStatus, const GretaTrackedEvent &tracked)
 {
-  if (!s_verbose) return;
   banner("Final tracked output (GretaTrackedEvent)");
   fprintf(stderr, "  trackReturnCode=%d  nGamma=%d\n", trackStatus, tracked.nGamma());
   for (Int_t i = 0; i < tracked.nGamma(); i++) {

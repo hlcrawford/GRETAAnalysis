@@ -1,7 +1,7 @@
 /**
  * Load libGRETA and register ROOT streamer dictionaries (for interactive ROOT).
  *
- * Usage from GRETAAnalysis / TrackBackToMe project directory:
+ * Usage from GRETAAnalysis project directory:
  *   .x LoadGretaLibrary.C
  */
 void LoadGretaLibrary(const char *libdir = "lib")
@@ -24,7 +24,6 @@ void LoadGretaLibrary(const char *libdir = "lib")
 #endif
 
   if (gSystem->Load(libPath.Data()) < 0) {
-    /* Fallback for platforms that build without extension in Load(). */
     if (gSystem->Load(TString::Format("%s/libGRETA", libdir).Data()) < 0) {
       ::Error("LoadGretaLibrary", "failed to load GRETA library from %s", libdir);
       return;

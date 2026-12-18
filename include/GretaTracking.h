@@ -11,12 +11,12 @@ struct GretaTrackingWorkspace;
 /** Initialize CTK tracking (chat file). Call once after ROOT startup. Exits on chat errors (same as trackMain). */
 void GretaTrackingInit(const TString &chatFile);
 
-/** Run clustering + tracking on the current g2Out and fill gret->tracked. */
+/** Run clustering + tracking on g2 and fill out (used by trackGreta pass 2). */
 void GretaTrackingRun(GRETA *gret);
 
 /**
  * Thread-safe entry point: use the given workspace (set active for trackEvent / pairprod).
- * g2 must be the pre-Doppler coincidence (same as GretaTrackingRun in readGreta).
+ * g2 must be the pre-Doppler coincidence from readGreta g2Out branch.
  */
 void GretaTrackingRunOnG2(const g2OUT &g2, GretaTrackingWorkspace &ws, GretaTrackedEvent &out);
 

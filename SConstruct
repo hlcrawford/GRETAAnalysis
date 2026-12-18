@@ -124,7 +124,7 @@ track_cppsources = [
 
 gretaLibSources = ['lib/GRETADict.cpp', 'src/GRETA.cpp', 'src/SortingStructures.cpp',
                    'src/GretaTracked.cpp', 'src/GretaTracking.cpp', 'src/GretaTrackingWorkspace.cpp',
-                   'src/GretaTrackingDebug.cpp'] + track_cppsources
+                   'src/GretaTrackingDebug.cpp', 'src/GretaDictionary.cpp'] + track_cppsources
 envLib = env.Clone()
 if TrackDebug == '1':
     envLib.Append(CXXFLAGS=['-DGRETA_TRACK_DEBUG'])
@@ -134,7 +134,7 @@ envLib.Append(CXXFLAGS=['-include', 'tracking/greta_tracking_std.hpp',
 if sys.platform == 'darwin':
     envLib.Append(SHLINKFLAGS=['-install_name', '@loader_path/lib/libGRETA.dylib'])
 elif sys.platform.startswith('linux'):
-    envLib.Append(SHLINKFLAGS=['-install_name', '$ORIGIN/lib/libGRETA.so'])
+    envLib.Append(SHLINKFLAGS=['-Wl,-soname,libGRETA.so'])
 
 envLib.SharedLibrary(target = gretaLibTarget, source = gretaLibSources, 
                   SHLIBPREFIX='lib')
@@ -142,7 +142,8 @@ envLib.SharedLibrary(target = gretaLibTarget, source = gretaLibSources,
 if sys.platform == 'darwin':
     envUnpack.Append(LINKFLAGS=['-Wl,-rpath,@loader_path/lib'])
 elif sys.platform.startswith('linux'):
-    envUnpack.Append(LINKFLAGS=['-Wl,-rpath,$ORIGIN/lib'])
+    # $$ORIGIN: literal $ORIGIN for the linker (SCons expands $O otherwise)
+    envUnpack.Append(LINKFLAGS=['-Wl,-rpath,$$ORIGIN/lib'])
 
 ## Building Unpack executable ###########################################
 unpackTarget = 'readGreta'
@@ -174,6 +175,13 @@ if TrackDebug == '1':
     envTrackGreta.Append(CXXFLAGS=['-DGRETA_TRACK_DEBUG'])
 add_openmp(envTrackGreta)
 envTrackGreta.Program(target = trackGretaTarget, source = trackGretaSources)
+
+## Mode-2 rhSubType CSV dump (standalone, no ROOT) ######################
+envDump = Environment(ENV=os.environ,
+                      CXXCOMSTR=compile_source_message,
+                      LINKCOMSTR=link_program_message)
+envDump.Append(CCFLAGS=['-O2', '-Wall', '-g', '-std=c++17'])
+envDump.Program(target='dumpMode2Subtype', source=['src/dumpMode2Subtype.cpp'])
 
 ## Building GRETA HFC executable ########################################
 gebTarget = 'GEB_HFC'

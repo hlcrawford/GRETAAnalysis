@@ -318,6 +318,8 @@ class GRETA : public TObject {
   UInt_t timesSeqNumSkipped[121];
   UInt_t eventCnt[121];
   UInt_t mode3TooLong[121];
+
+  UInt_t typeCnt[500];
   
  public:
   GRETA() { ; }

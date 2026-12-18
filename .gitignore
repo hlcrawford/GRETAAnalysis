@@ -1,0 +1,30 @@
+# Build
+.sconsign.dblite
+*.o
+*.os
+*.dylib
+*.so
+*.pcm
+*.d
+
+# Generated ROOT dictionary / shared library
+lib/
+
+# Executables
+/readGreta
+/trackGreta
+/dumpMode2Subtype
+/GEB_HFC
+/src/hfc/GEB_HFC
+/src/hfc/*.o
+
+# Editor backups
+*~
+
+# ROOT / data / runtime leftovers
+*.root
+*.log
+HFC.dat
+testFRIB_*
+permutation.table
+singlehitrange.xy

@@ -19,7 +19,7 @@
 # To echo every chat line to stderr, add a line containing only:  echo
 # (do not put "echo" in a # comment — older parsers matched the substring)
 
-maxevents 200000000000
+maxevents 2000000000
 
 ################################################
 # Do not duplicate mode-2 records on output (trackMain file mode only)
@@ -67,9 +67,7 @@ useCCEnergy
 # Clustering angle vs number of interaction points (degrees)
 # Must include at least:  clusterangle 1 <angle>
 ################################################
-clusterangle   1  3
-clusterangle   5  10
-clusterangle  10  15
+clusterangle   1  20
 clusterangle  30  20
 
 ################################################
@@ -101,14 +99,14 @@ fomgoodenough 1.0
 ################################################
 # Untracked (monster) clusters — recluster pass
 ################################################
-recluster1   0.05  0.1  3 20  0.90
-splitclusters1 0.2 0.3  4 16 100
+recluster1   0.01  0.1  3 10  0.90
+;splitclusters1 0.2 .12  4 16 1000
 untracked_fom_kickout 0.1
 
 ################################################
 # Tracked clusters that still look wrong (usually off for speed)
 ################################################
-recluster2  0.10  1.2   3  10  0.90
+;recluster2  0.10  1.2   3  6  0.90
 ;splitclusters2  0.2  0.8  3  16 2000 0.5
 ;combineclusters 0.1 0.3  8   27
 

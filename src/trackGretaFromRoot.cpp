@@ -16,10 +16,10 @@
 #include "TFile.h"
 #include "TROOT.h"
 #include "TVirtualStreamerInfo.h"
-#include "TSystem.h"
 #include "TTree.h"
 
 #include "GRETA.h"
+#include "GretaDictionary.h"
 #include "GretaTracking.h"
 #include "GretaTracked.h"
 #include "GretaTrackingWorkspace.h"
@@ -28,53 +28,13 @@
 #include <omp.h>
 #endif
 
-extern void TriggerDictionaryInitialization_GRETADict();
-
 namespace {
 
 struct TrackGretaRow {
   g2OUT g2;
-  Long64_t coincTS;
   GretaTrackedEvent tracked;
   bool haveG2;
 };
-
-bool GretaDictionaryReady()
-{
-  return TClass::GetClass("g2OUT") && TClass::GetClass("GretaTrackedEvent");
-}
-
-void EnsureGretaDictionaryLoaded()
-{
-  if (GretaDictionaryReady()) return;
-
-  const char *pwd = gSystem->WorkingDirectory();
-  const TString libDir = TString::Format("%s/lib", pwd);
-  gSystem->AddDynamicPath(libDir.Data());
-
-  TString inc = gSystem->Getenv("ROOT_INCLUDE_PATH");
-  if (inc.Length()) inc += ":";
-  inc += libDir;
-  gSystem->Setenv("ROOT_INCLUDE_PATH", inc.Data());
-
-  const TString libPaths[] = {
-    libDir + "/libGRETA",
-    TString("lib/libGRETA"),
-    TString("libGRETA"),
-  };
-  for (const TString &lp : libPaths) {
-    if (gSystem->Load(lp.Data()) >= 0) break;
-  }
-
-  TriggerDictionaryInitialization_GRETADict();
-
-  if (!GretaDictionaryReady()) {
-    fprintf(stderr,
-	    "trackGreta: GRETA ROOT dictionary not loaded (need g2OUT, GretaTrackedEvent).\n"
-	    "  Run from TrackBackToMe/GRETAAnalysis after:  scons trackGreta\n");
-    exit(1);
-  }
-}
 
 /** Force TStreamerInfo to compile before parallel TTree reads (avoids BranchElement errors with -j>1). */
 void CompileClassStreamer(const char *className)
@@ -106,7 +66,7 @@ void CompileGretaStreamers()
   for (int i = 0; kClasses[i]; i++) CompileClassStreamer(kClasses[i]);
 }
 
-void BindInputBranches(TTree *tin, g2OUT *&g2, Long64_t &coincTS, bool &haveCoincTS);
+void BindInputBranches(TTree *tin, g2OUT *&g2);
 
 /** One real read on the main thread so branch streamers match the on-disk layout. */
 void WarmupInputTree(TTree *tin, Long64_t entry)
@@ -114,9 +74,7 @@ void WarmupInputTree(TTree *tin, Long64_t entry)
   if (!tin || entry < 0 || entry >= tin->GetEntries()) return;
 
   g2OUT *g2 = nullptr;
-  Long64_t coincTS = 0;
-  bool haveCoincTS = false;
-  BindInputBranches(tin, g2, coincTS, haveCoincTS);
+  BindInputBranches(tin, g2);
   tin->GetEntry(entry);
   if (g2) (void) g2->xtals.size();
 }
@@ -158,7 +116,7 @@ int ResolveThreadCount(int jFlag)
   return jFlag;
 }
 
-bool OpenTree(TFile &fin, const char *treeName, TTree *&tin, bool needCoincTS)
+bool OpenTree(TFile &fin, const char *treeName, TTree *&tin)
 {
   tin = dynamic_cast<TTree *>(fin.Get(treeName));
   if (!tin) {
@@ -169,7 +127,6 @@ bool OpenTree(TFile &fin, const char *treeName, TTree *&tin, bool needCoincTS)
     fprintf(stderr, "trackGreta: branch \"g2Out\" (g2OUT) missing on tree %s\n", treeName);
     return false;
   }
-  (void) needCoincTS;
   return true;
 }
 
@@ -180,26 +137,22 @@ const char *G2InputBranchName(TTree *tin)
   return nullptr;
 }
 
-void BindInputBranches(TTree *tin, g2OUT *&g2, Long64_t &coincTS, bool &haveCoincTS)
+void BindInputBranches(TTree *tin, g2OUT *&g2)
 {
   g2 = nullptr;
-  coincTS = 0;
-  haveCoincTS = (tin->GetBranch("coincTS") != nullptr);
   const char *g2Branch = G2InputBranchName(tin);
   tin->SetBranchAddress(g2Branch, &g2);
-  if (haveCoincTS) tin->SetBranchAddress("coincTS", &coincTS);
 }
 
 /**
  * Read one entry and run tracking.
  * parallelIO: serialize TTree::GetEntry (ROOT streamers); tracking still runs in parallel.
  */
-bool ProcessOneEntry(TTree *tin, Long64_t entry, g2OUT *&g2, Long64_t &coincTS, bool haveCoincTS,
+bool ProcessOneEntry(TTree *tin, Long64_t entry, g2OUT *&g2,
                      GretaTrackingWorkspace &ws, TrackGretaRow &row, bool parallelIO)
 {
   auto readEntry = [&]() {
     tin->GetEntry(entry);
-    row.coincTS = haveCoincTS ? coincTS : 0;
     row.haveG2 = (g2 != nullptr);
     if (row.haveG2) row.g2 = *g2;
   };
@@ -225,18 +178,15 @@ void WriteOutput(TTree *tout, const std::vector<TrackGretaRow> &rows)
   CompileGretaStreamers();
 
   g2OUT *g2Ptr = nullptr;
-  Long64_t coincTS = 0;
   GretaTrackedEvent trackedObj;
   GretaTrackedEvent *tracked = &trackedObj;
 
   tout->Branch("g2Out", "g2OUT", &g2Ptr);
-  tout->Branch("coincTS", &coincTS);
   tout->Branch("tracked", "GretaTrackedEvent", &tracked);
 
   for (const TrackGretaRow &row : rows) {
     if (!row.haveG2) continue;
     trackedObj = row.tracked;
-    coincTS = row.coincTS;
     g2OUT g2ForBranch = row.g2;
     g2Ptr = &g2ForBranch;
     tout->Fill();
@@ -254,19 +204,17 @@ int RunSerial(const TString &inFile, const TString &outFile, const TString &tree
   }
 
   TTree *tin = nullptr;
-  if (!OpenTree(fin, treeName.Data(), tin, true)) return 1;
+  if (!OpenTree(fin, treeName.Data(), tin)) return 1;
 
   g2OUT *g2 = nullptr;
-  Long64_t coincTS = 0;
-  bool haveCoincTS = false;
-  BindInputBranches(tin, g2, coincTS, haveCoincTS);
+  BindInputBranches(tin, g2);
 
   const Long64_t nProc = iStop - iStart;
   std::vector<TrackGretaRow> rows(static_cast<size_t>(nProc));
 
   GretaTrackingWorkspace ws;
   for (Long64_t i = 0; i < nProc; i++) {
-    ProcessOneEntry(tin, iStart + i, g2, coincTS, haveCoincTS, ws, rows[static_cast<size_t>(i)], false);
+    ProcessOneEntry(tin, iStart + i, g2, ws, rows[static_cast<size_t>(i)], false);
 
     if (nProc > 20 && (i + 1) % (nProc / 20 + 1) == 0) {
       const int pct = (int) (100.0 * (i + 1) / nProc);
@@ -304,12 +252,10 @@ int RunParallel(const TString &inFile, const TString &outFile, const TString &tr
     return 1;
   }
   TTree *tin = nullptr;
-  if (!OpenTree(fin, treeName.Data(), tin, true)) return 1;
+  if (!OpenTree(fin, treeName.Data(), tin)) return 1;
 
   g2OUT *g2 = nullptr;
-  Long64_t coincTS = 0;
-  bool haveCoincTS = false;
-  BindInputBranches(tin, g2, coincTS, haveCoincTS);
+  BindInputBranches(tin, g2);
 
   std::atomic<Long64_t> entriesDone{0};
   std::atomic<int> nullG2Count{0};
@@ -325,7 +271,7 @@ int RunParallel(const TString &inFile, const TString &outFile, const TString &tr
 #pragma omp for schedule(dynamic, 32)
     for (Long64_t i = 0; i < nProc; i++) {
       TrackGretaRow row;
-      ProcessOneEntry(tin, iStart + i, g2, coincTS, haveCoincTS, ws, row, true);
+      ProcessOneEntry(tin, iStart + i, g2, ws, row, true);
       if (!row.haveG2) nullG2Count++;
       rows[static_cast<size_t>(i)] = row;
 
@@ -344,8 +290,6 @@ int RunParallel(const TString &inFile, const TString &outFile, const TString &tr
 #else
   (void) tin;
   (void) g2;
-  (void) coincTS;
-  (void) haveCoincTS;
   (void) nThreads;
   fprintf(stderr, "trackGreta: OpenMP not available at build time; use -j 1\n");
   return 1;

@@ -26,26 +26,14 @@
 #include "TTree.h"
 #include "TBranch.h"
 #include "TVector3.h"
-#include "TClass.h"
-#include "TSystem.h"
 
 #include "Globals.h"
+#include "GretaDictionary.h"
 #include "SortingStructures.h"
 
 //#include "GRETA.h"
 
 using namespace std;
-
-/** Write one coincidence to gdata: full pre-Doppler g2Out + coincTS (tracking is pass 2: trackGreta). */
-static void flushCoincidenceToGdata(GRETA *gret, g2OUT *&g2OutBranch, Long64_t &coincTS, TTree *gdata)
-{
-  if (!g2OutBranch) g2OutBranch = new g2OUT();
-  *g2OutBranch = gret->g2Out;
-  coincTS = 0;
-  if (g2OutBranch->crystalMult() > 0)
-    coincTS = g2OutBranch->xtals[0].timestamp;
-  gdata->Fill();
-}
 
 #define CFD_INT_LEN 4
 #define CFD_DELAY 4
@@ -54,9 +42,7 @@ static void flushCoincidenceToGdata(GRETA *gret, g2OUT *&g2OutBranch, Long64_t &
 #define AVG_TR_STRIDE 110
 #define TR_SCALE 10000
 
-#define EB_DIFF_TIME 210
-
-#define NUM_CHAN 40
+#define EB_DIFF_TIME 50
 
 #define DEBUG 0
 
@@ -122,49 +108,6 @@ uint64_t hton64(uint64_t input) {
   return (ntoh64(input));
 }
 
-/** Defined in lib/GRETADict.cpp; registers all GRETA streamer dictionaries. */
-extern void TriggerDictionaryInitialization_GRETADict();
-
-static bool GretaDictionaryReady()
-{
-  return TClass::GetClass("g2OUT") && TClass::GetClass("vector<TVector3>");
-}
-
-/** Load libGRETA and GRETA dict (g2OUT, vector<TVector3>, etc.). */
-static void EnsureGretaDictionaryLoaded()
-{
-  if (GretaDictionaryReady()) return;
-
-  const char *pwd = gSystem->WorkingDirectory();
-  const TString libDir = TString::Format("%s/lib", pwd);
-  gSystem->AddDynamicPath(libDir.Data());
-
-  TString inc = gSystem->Getenv("ROOT_INCLUDE_PATH");
-  if (inc.Length()) inc += ":";
-  inc += libDir;
-  gSystem->Setenv("ROOT_INCLUDE_PATH", inc.Data());
-
-  const TString libPaths[] = {
-    libDir + "/libGRETA",
-    TString("lib/libGRETA"),
-    TString("libGRETA"),
-  };
-  for (const TString &lp : libPaths) {
-    if (gSystem->Load(lp.Data()) >= 0) break;
-  }
-
-  TriggerDictionaryInitialization_GRETADict();
-
-  if (!GretaDictionaryReady()) {
-    fprintf(stderr,
-	    "readGreta: GRETA ROOT dictionary not loaded (need g2OUT).\n"
-	    "  Run from the TrackBackToMe/GRETAAnalysis directory after:  scons readGreta\n"
-	    "  Expect: %s/libGRETA.dylib (or .so) and %s/GRETADict_rdict.pcm\n",
-	    libDir.Data(), libDir.Data());
-    exit(1);
-  }
-}
-
 int main (int argc, char *argv[]) {
   
   /* Some CTRL-C interrupt handling stuff... */
@@ -190,13 +133,6 @@ int main (int argc, char *argv[]) {
   
   //  gretaWaveformMsg wform;
 
-  float ccEnergy[4];
-  float segEnergy[36];
-  float bl[40];
-  vector<float> pz;
-  float sumA = 0.; float sumB = 0.;
-  int16_t trReOrder[NUM_CHAN][512]; 
-
   for (Int_t i=0; i<121; i++) {
     for (Int_t j=0; j<40; j++) {
       gret->gain[i][j] = 0.08; // Nominal for segments etc.
@@ -215,28 +151,19 @@ int main (int argc, char *argv[]) {
     gret->readGRETACalibration(ctrl->calibrationFile);
   }
 
-  /* I think I don't need this anymore */  
-  int mult = 0;
-  float cfdTime = -1.;
-  int data4net[36] = {0};
-  float averageTrace[40][4096];
-  int averageTraceINT[40][4096];
-  float traceGain[40] = {0.0};
-  
   /* Initialize ROOT output */
   TFile *fOut = new TFile(ctrl->rootFile.Data(), "RECREATE");
   TTree *gdata = new TTree("gdata", "gdata");
 
-  g2OUT *g2OutBranch = nullptr;
-  Long64_t coincTS = 0;
+  g3OUT *g3OutBranch = &gret->g3Out;
+  g2OUT *g2OutBranch = &gret->g2Out;
 
   if (!ctrl->calibrationRun) {
+    gdata->Branch("g3Out", "g3OUT", &g3OutBranch);
     gdata->Branch("g2Out", "g2OUT", &g2OutBranch);
-    gdata->Branch("coincTS", &coincTS);
-    printf("gdata branches: g2Out (full g2OUT), coincTS  (tracking: use trackGreta pass 2)\n");
+    printf("ROOT Output: gdata branches: g2Out and g3Out\n");
   }
   
-  unsigned char buf[65536];
   UShort_t junk[8192];
 
   /* Check file length for progress */
@@ -401,15 +328,11 @@ int main (int argc, char *argv[]) {
       }
       
       if (dt_abs < (long long)EB_DIFF_TIME) {
-	
 	GetData(inf, lastEvtLength, lastSeqNum);
-	//printf("Returned from GetData\n");
 	bytesRead += rHeader.length;
-	
       } else {
-	
 	if (!ctrl->calibrationRun) {
-	  flushCoincidenceToGdata(gret, g2OutBranch, coincTS, gdata);
+	  gdata->Fill();
 	}
 	if (ctrl->calibrationRun) { gret->fillHistos(); }
 	gret->Reset();
@@ -432,7 +355,7 @@ int main (int argc, char *argv[]) {
     /* Flush last coincidence (EOF / signal exit leaves built event without boundary Fill). */
     if (gret->g2Out.crystalMult() > 0 || gret->g3Out.crystalMult() > 0) {
       if (!ctrl->calibrationRun) {
-	flushCoincidenceToGdata(gret, g2OutBranch, coincTS, gdata);
+	gdata->Fill();
       }
       if (ctrl->calibrationRun) {
 	gret->fillHistos();
@@ -474,10 +397,6 @@ int main (int argc, char *argv[]) {
   }
     
   std::cout << "\n --> nG2 " << gret->ng2 << std::endl;
-  //long long int delta = (rHeader.timestamp-firstTS);
-  //Float_t lengthInS = (Float_t)delta / 100000000.;
-  //std::cout << "\n  Duration = " << Float_t(delta)/100000000. << " s" << std::endl;
-  //std::cout << "\n Rate = " << (Float_t)gret->ng2/lengthInS << endl; 
 
   printf("\nDone and done.\n\n");
   return 0;
@@ -496,6 +415,8 @@ void GetData(FILE* inf, Int_t lastLength, Int_t lastSeqNum) {
       gret->g3Out.xtals[gret->g3Out.crystalMult()-1].rhSequence = rHeader.seqnum;
       gret->g3Out.xtals[gret->g3Out.crystalMult()-1].rhTS = rHeader.timestamp;
       gret->g3Out.xtals[gret->g3Out.crystalMult()-1].rhLength = rHeader.length;
+      gret->eventCnt[rHeader.subtype]++;
+      gret->typeCnt[rHeader.type]++;
       if (gret->lastSeqNum[rHeader.subtype] == -1) {
 	gret->lastSeqNum[rHeader.subtype] = rHeader.seqnum;
       } else {
@@ -523,25 +444,17 @@ void GetData(FILE* inf, Int_t lastLength, Int_t lastSeqNum) {
       gret->g3Out.xtals[gret->g3Out.crystalMult()-1].rhTS = rHeader.timestamp;
       gret->g3Out.xtals[gret->g3Out.crystalMult()-1].rhLength = rHeader.length;
       gret->eventCnt[rHeader.subtype]++;
+      gret->typeCnt[rHeader.type]++;
       if (gret->lastSeqNum[rHeader.subtype] == -1) {
 	gret->lastSeqNum[rHeader.subtype] = rHeader.seqnum;
-	if (1) 	printf("\n Crystal %d - first sequence number in file %d\n", rHeader.subtype, rHeader.seqnum);
       } else {
 	Int_t deltaSeqNum = rHeader.seqnum - gret->lastSeqNum[rHeader.subtype];
 	if (gret->lastSeqNum[rHeader.subtype] == 65535) {
 	  deltaSeqNum = rHeader.seqnum + 65536 - gret->lastSeqNum[rHeader.subtype];
 	}
 	if (deltaSeqNum < 1) {
-	  if (1) {
-	    printf("\nCrystal %d - sequence numbers out of order.  Previous %d, now %d\n", rHeader.subtype,
-		   gret->lastSeqNum[rHeader.subtype], rHeader.seqnum);
-	  }
 	  gret->seqNumOOO[rHeader.subtype]++;
 	} else if (deltaSeqNum > 1) {
-	  if (1) {
-	    printf("Crystal %d - sequence numbers skipped.  Previous %d, now %d\n", rHeader.subtype,
-		   gret->lastSeqNum[rHeader.subtype], rHeader.seqnum);
-	  }
 	  gret->seqNumSkipped[rHeader.subtype] += (deltaSeqNum-1);
 	  gret->timesSeqNumSkipped[rHeader.subtype]++;
 	}
@@ -556,13 +469,37 @@ void GetData(FILE* inf, Int_t lastLength, Int_t lastSeqNum) {
       gret->g2Out.xtals[gret->g2Out.crystalMult()-1].rhSubType = rHeader.subtype;
       gret->g2Out.xtals[gret->g2Out.crystalMult()-1].rhSequence = rHeader.seqnum;
       gret->g2Out.xtals[gret->g2Out.crystalMult()-1].rhTS = rHeader.timestamp;
+      gret->eventCnt[rHeader.subtype]++;
+      gret->typeCnt[rHeader.type]++;
+      if (gret->lastSeqNum[rHeader.subtype] == -1) {
+	gret->lastSeqNum[rHeader.subtype] = rHeader.seqnum;
+      } else {
+	Int_t deltaSeqNum = rHeader.seqnum - gret->lastSeqNum[rHeader.subtype];
+	if (gret->lastSeqNum[rHeader.subtype] == 65535) {
+	  deltaSeqNum = rHeader.seqnum + 65536 - gret->lastSeqNum[rHeader.subtype];
+	}
+	if (deltaSeqNum < 1) {
+	  gret->seqNumOOO[rHeader.subtype]++;
+	} else if (deltaSeqNum > 1) {
+	  gret->seqNumSkipped[rHeader.subtype] += (deltaSeqNum-1);
+	  gret->timesSeqNumSkipped[rHeader.subtype]++;
+	}
+	gret->lastSeqNum[rHeader.subtype] = rHeader.seqnum;
+      }
+    }
+    break;
+  case 221: // JANUS DDAS data
+    {
+      fread(&junk, 1, rHeader.length, inf); // Skip the payload for the moment.
+      gret->typeCnt[rHeader.type]++;
     }
     break;
   default:
     {
       cout << "Routing Header type not recognized: " << rHeader.type << endl;
-      // SkipData(inf, junk);
-      LookForGoodData(inf, junk,lastLength, lastSeqNum);
+      fread(&junk, 1, rHeader.length, inf); // Skip the payload for the moment.
+      gret->typeCnt[rHeader.type]++;
+      // LookForGoodData(inf, junk,lastLength, lastSeqNum);
     }
   }
 
@@ -627,9 +564,9 @@ void PrintHelpInformation() {
   printf("                        -calibrationRun (fills calibration histograms, no Tree)\n");
   printf("                        -hole <X=1 to 120>  (for analyzing the files from a single Quad only if data is taken crystal-wise)\n");
   printf("\n");
-  printf("  Output tree gdata has g2Out (full g2OUT) + coincTS per coincidence.\n");
-  printf("  Run tracking as pass 2:  trackGreta -i <rootFile> -o tracked.root -trackingChat <chat>\n");
-  printf("  Or parallel:  scripts/trackGretaParallel.sh -j N -i ... -o ... -trackingChat ...\n");
+  printf("  Output tree gdata has g2Out and g3Out\n");
+  printf("  Run tracking as a second pass step:  trackGreta -i <rootFile> -o tracked.root -trackingChat <chat>\n");
+  printf("                         Or parallel:  scripts/trackGretaParallel.sh -j N -i ... -o ... -trackingChat ...\n");
   printf("\n");
   printf("  Note - if you give a path to a run with many subfiles, just give the first part of the file name (e.g. the part\n");
   printf("         that tab-completes and it will scan ALL files.  If you specify a hole number it will only scan the \n");
