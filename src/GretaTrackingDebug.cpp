@@ -76,7 +76,7 @@ void GretaTrackStatsPrintSummary(FILE *out)
 	  "  mode-2 crystals (g2, all):         %llu  (%.2f per coincidence)\n"
 	  "  mode-2 crystals with intPts:       %llu  (%.2f per coincidence)\n"
 	  "  crystals packed for trackEvent:    %llu\n"
-	  "  tracked gammas written (gtrack):   %llu  (%.2f per coincidence)\n"
+	  "  tracked gammas written (tracked):  %llu  (%.2f per coincidence)\n"
 	  "  coincidences with zero gammas:     %llu  (%.1f%%)\n"
 	  "  coincidences trackReturnCode!=0:   %llu  (%.1f%%)\n"
 	  "  tracked gammas / mode-2 crystals:  %.3f\n"

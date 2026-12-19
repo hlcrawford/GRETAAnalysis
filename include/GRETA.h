@@ -304,6 +304,7 @@ class GRETA : public TObject {
   Float_t offset[121][40];
 
   Float_t segCenter[2][3][36];
+  Float_t segCenterLab[121][36][3]; //! lab frame, filled once from crmat.dat
 
   Int_t doingACalibration;
   
@@ -326,6 +327,7 @@ class GRETA : public TObject {
   ~GRETA() { ; }
   void Initialize(controlVariables *ctrl);
   void ReadSegmentCenters(TString filename);
+  void FillSegCenterLab();
   void Reset();
   Int_t getMode3(FILE *inf, Int_t evtLength, Int_t subType, Int_t type);
   Int_t getMode2(FILE *inf, Int_t evtLength, Int_t subType);

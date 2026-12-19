@@ -10,7 +10,7 @@
 #       -trackingChat tracking/greta_readGreta.chat
 #
 # Notes for this integration:
-#   - Coincidence time grouping is done in readGreta (EB_DIFF_TIME), not dtwin here.
+#   - Coincidence time grouping is done in readGreta (-coincWindow, default 50), not dtwin here.
 #   - Interaction points are packed in lab frame; GretaTrackingInit() always sets
 #     nocrystaltoworldrot (crmat is NOT applied inside trackEvent).
 #   - Lines starting with # or ; are comments. Unknown keywords abort the run.

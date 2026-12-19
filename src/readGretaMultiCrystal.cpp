@@ -42,8 +42,6 @@ using namespace std;
 #define AVG_TR_STRIDE 110
 #define TR_SCALE 10000
 
-#define EB_DIFF_TIME 50
-
 #define DEBUG 0
 
 /*****************************************************/
@@ -52,8 +50,12 @@ void PrintHelpInformation();
 void GetData(FILE* inf, Int_t lastLength, Int_t lastSeqNum);
 void SkipData(FILE *inf, UShort_t junk[]);
 void LookForGoodData(FILE *inf, UShort_t junk[], Int_t lastEvt, Int_t lastSeqNum);
+FILE *OpenInput(TString fName, Int_t hfc);
+void CloseInput(FILE *inf, Int_t hfc);
+void CountType(Int_t type);
+void CheckSeqNum(Int_t subtype, Int_t seqnum);
+void FillCoincidence(controlVariables *ctrl, TTree *gdata);
 /*****************************************************/
-
 
 /* Utility functions for interrupting the sort cleanly, and for terminal progress bar. */
 
@@ -108,6 +110,70 @@ uint64_t hton64(uint64_t input) {
   return (ntoh64(input));
 }
 
+/* 18 Dec 2026: open one input, or the HFC pipe, and fail if it does not open. */
+FILE *OpenInput(TString fName, Int_t hfc) {
+  FILE *inf = NULL;
+  if (!hfc) {
+    inf = fopen(fName.Data(), "rb");
+  } else {
+    TString cmd = "./GEB_HFC -p " + fName;
+    inf = popen(cmd.Data(), "r");
+  }
+  if (!inf) {
+    printf("OpenInput: cannot open %s\n", fName.Data());
+    exit(1);
+  }
+  printf("\nOpened file - %s\n", fName.Data());
+  return inf;
+}
+
+/* 18 Dec 2026: close the input opened above. */
+void CloseInput(FILE *inf, Int_t hfc) {
+  if (!inf) return;
+  if (hfc) pclose(inf);
+  else fclose(inf);
+}
+
+/* 18 Dec 2026: typeCnt is only 500 bins. */
+void CountType(Int_t type) {
+  if (type >= 0 && type < 500)
+    gret->typeCnt[type]++;
+}
+
+/* 18 Dec 2026: one sequence check for mode 2 and mode 3, including the 65535 wrap. */
+void CheckSeqNum(Int_t subtype, Int_t seqnum) {
+  if (subtype < 0 || subtype >= 121) {
+    printf("readGreta: crystal id %d out of range 0..120\n", subtype);
+    return;
+  }
+  gret->eventCnt[subtype]++;
+  if (gret->lastSeqNum[subtype] < 0) {
+    gret->lastSeqNum[subtype] = seqnum;
+    return;
+  }
+  Int_t deltaSeqNum = seqnum - gret->lastSeqNum[subtype];
+  if (gret->lastSeqNum[subtype] == 65535)
+    deltaSeqNum = seqnum + 65536 - gret->lastSeqNum[subtype];
+  if (deltaSeqNum < 1)
+    gret->seqNumOOO[subtype]++;
+  else if (deltaSeqNum > 1) {
+    gret->seqNumSkipped[subtype] += (deltaSeqNum-1);
+    gret->timesSeqNumSkipped[subtype]++;
+  }
+  gret->lastSeqNum[subtype] = seqnum;
+}
+
+/* 18 Dec 2026: write the coincidence only when it has crystals, then reset. */
+void FillCoincidence(controlVariables *ctrl, TTree *gdata) {
+  if (!ctrl->calibrationRun) {
+    if (gret->g2Out.crystalMult() > 0 || gret->g3Out.crystalMult() > 0)
+      gdata->Fill();
+  } else {
+    gret->fillHistos();
+  }
+  gret->Reset();
+}
+
 int main (int argc, char *argv[]) {
   
   /* Some CTRL-C interrupt handling stuff... */
@@ -123,6 +189,8 @@ int main (int argc, char *argv[]) {
   if (ctrl->InterpretCommandLine(argc, argv) != 1) {
     exit(-1);
   }
+  /* 18 Dec 2026: -coincWindow, or 50 when that flag is omitted. */
+  printf("Coincidence window: %d\n", ctrl->coincWindow);
 
   EnsureGretaDictionaryLoaded();
 
@@ -130,6 +198,7 @@ int main (int argc, char *argv[]) {
   gret->Initialize(ctrl);
 
   gret->rot.ReadMatrix("crmat.dat");
+  gret->FillSegCenterLab();
   
   //  gretaWaveformMsg wform;
 
@@ -192,34 +261,30 @@ int main (int argc, char *argv[]) {
     bytesInFile = (int64_t) fileStatus.st_size;
     cout << "Input data file size is " << (Float_t)bytesInFile/1024./1024./1024. << " GB\n\n";
   } else if (multParts == 1) {
+    /* 18 Dec 2026: keep only the hole files that exist, still named crystal_end. */
     if (nFiles > 0) {
+      vector<Int_t> runNumFound;
+      vector<Int_t> runNumEndFound;
       for (Int_t n=0; n<nFiles; n++) {
+	bool found = false;
 	for (Int_t endNum = 1; endNum<1000; endNum++) {
 	  TString fName = ctrl->inputFile;
-	  fName += Form("%d_%d", runNumList[n], endNum);	
+	  fName += Form("%d_%d", runNumList[n], endNum);
 	  if (stat(fName.Data(), &fileStatus) == 0) {
-	    runNumListEndNum.push_back(endNum);
+	    runNumFound.push_back(runNumList[n]);
+	    runNumEndFound.push_back(endNum);
 	    bytesInFile += (int64_t)fileStatus.st_size;
-	    endNum = 1000;
 	    printf("%s\n", fName.Data());
+	    found = true;
+	    break;
 	  }
 	}
+	if (!found)
+	  printf("No file for crystal %d\n", runNumList[n]);
       }
-    } else if (0) {
-      for (Int_t n=1; n<121; n++) {
-	for (Int_t endNum = 1; endNum<1000; endNum++) {
-	  TString fName = ctrl->inputFile;
-	  fName += Form("%d_%d", n, endNum);	
-	  if (stat(fName.Data(), &fileStatus) == 0) {
-	    runNumList.push_back(n);
-	    runNumListEndNum.push_back(endNum);
-	    bytesInFile += (int64_t)fileStatus.st_size;
-	    nFiles++;
-	    endNum = 1000;
-	    printf("%s\n", fName.Data());
-	  }
-	}
-      }
+      runNumList.swap(runNumFound);
+      runNumListEndNum.swap(runNumEndFound);
+      nFiles = (Int_t)runNumList.size();
     } else {
       for (Int_t endNum = 1; endNum<1000; endNum++) {
 	TString fName = ctrl->inputFile;
@@ -249,35 +314,15 @@ int main (int argc, char *argv[]) {
   Int_t TSreports = 0;
   
   for (Int_t mm = 0; mm<nRuns; mm++) {
-    if (multParts==0 && nRuns == 1) {
-      if (!ctrl->hfc) {
-	inf = fopen(ctrl->inputFile.Data(), "r");
-      } else {
-	ctrl->inputFile = "./GEB_HFC -p " + ctrl->inputFile;
-	inf = popen(ctrl->inputFile.Data(), "r");
-      }
-      printf("\nOpened file - %s\n", ctrl->inputFile.Data());
-    } else if (0) {
-      TString fName = ctrl->inputFile;
-      fName += Form("%d_%d", runNumList[mm], runNumListEndNum[mm]);
-      if (!ctrl->hfc) {
-	inf = fopen(fName.Data(), "r");
-      } else {
-	fName = "./GEB_HFC -p " + fName;
-	inf = popen(fName.Data(), "r");
-      }
-      printf("\nOpened file - %s\n", fName.Data());
-    } else {
-      TString fName = ctrl->inputFile;
-      fName += Form("%d", runNumListEndNum[mm]);
-      if (!ctrl->hfc) {
-	inf = fopen(fName.Data(), "r");
-      } else {
-	fName = "./GEB_HFC -p " + fName;
-	inf = popen(fName.Data(), "r");
-      }
-      printf("\nOpened file - %s\n", fName.Data());
+    /* 18 Dec 2026: -hole opens prefix<crystal>_<end>; a plain multi-file run still appends the end number. */
+    TString fName = ctrl->inputFile;
+    if (!(multParts==0 && nRuns == 1)) {
+      if (ctrl->holeNum >= 1)
+	fName += Form("%d_%d", runNumList[mm], runNumListEndNum[mm]);
+      else
+	fName += Form("%d", runNumListEndNum[mm]);
     }
+    inf = OpenInput(fName, ctrl->hfc);
         
     Int_t siz = 0;
     siz = fread(&rHeader, sizeof(struct routingHdr), 1, inf);
@@ -323,19 +368,17 @@ int main (int argc, char *argv[]) {
       
       const long long dt_raw = rHeader.timestamp - currTS;
       const long long dt_abs = (dt_raw >= 0) ? dt_raw : -dt_raw;
+      /* 18 Dec 2026: a backward timestamp starts a new coincidence. */
+      Int_t tsBackward = (currTS != 0 && rHeader.timestamp < currTS);
       if (DEBUG) {
 	printf(" DeltaT from last TS: %lld\n", dt_raw);
       }
       
-      if (dt_abs < (long long)EB_DIFF_TIME) {
+      if (!tsBackward && dt_abs < (long long)ctrl->coincWindow) {
 	GetData(inf, lastEvtLength, lastSeqNum);
 	bytesRead += rHeader.length;
       } else {
-	if (!ctrl->calibrationRun) {
-	  gdata->Fill();
-	}
-	if (ctrl->calibrationRun) { gret->fillHistos(); }
-	gret->Reset();
+	FillCoincidence(ctrl, gdata);
 	currTS = rHeader.timestamp;
 	
 	GetData(inf, lastEvtLength, lastSeqNum);
@@ -345,23 +388,22 @@ int main (int argc, char *argv[]) {
       lastEvtLength = rHeader.length;
       lastSeqNum = rHeader.seqnum;
       
-      currentPercentage = 100*bytesRead/bytesInFile;
-      if (currentPercentage != lastPercentage) { progressB(currentPercentage); lastPercentage = currentPercentage; }
+      /* 18 Dec 2026: skip the progress bar when the input size is unknown. */
+      if (bytesInFile > 0) {
+	currentPercentage = 100*bytesRead/bytesInFile;
+	if (currentPercentage != lastPercentage) { progressB(currentPercentage); lastPercentage = currentPercentage; }
+      }
       siz = fread(&rHeader, sizeof(struct routingHdr), 1, inf);
       bytesRead += sizeof(struct routingHdr);
       
     }
 
-    /* Flush last coincidence (EOF / signal exit leaves built event without boundary Fill). */
-    if (gret->g2Out.crystalMult() > 0 || gret->g3Out.crystalMult() > 0) {
-      if (!ctrl->calibrationRun) {
-	gdata->Fill();
-      }
-      if (ctrl->calibrationRun) {
-	gret->fillHistos();
-      }
-      gret->Reset();
-    }
+    /* 18 Dec 2026: flush the last coincidence, then close this input. */
+    if (gret->g2Out.crystalMult() > 0 || gret->g3Out.crystalMult() > 0)
+      FillCoincidence(ctrl, gdata);
+
+    CloseInput(inf, ctrl->hfc);
+    inf = NULL;
 
   } /* Loop over run segments */
   
@@ -405,8 +447,6 @@ int main (int argc, char *argv[]) {
 void GetData(FILE* inf, Int_t lastLength, Int_t lastSeqNum) {
   UShort_t junk[8192];
 
-  // printf("In GetData - %d\n", rHeader.type);
-
   switch (rHeader.type) {
   case 3:
     {
@@ -415,25 +455,8 @@ void GetData(FILE* inf, Int_t lastLength, Int_t lastSeqNum) {
       gret->g3Out.xtals[gret->g3Out.crystalMult()-1].rhSequence = rHeader.seqnum;
       gret->g3Out.xtals[gret->g3Out.crystalMult()-1].rhTS = rHeader.timestamp;
       gret->g3Out.xtals[gret->g3Out.crystalMult()-1].rhLength = rHeader.length;
-      gret->eventCnt[rHeader.subtype]++;
-      gret->typeCnt[rHeader.type]++;
-      if (gret->lastSeqNum[rHeader.subtype] == -1) {
-	gret->lastSeqNum[rHeader.subtype] = rHeader.seqnum;
-      } else {
-	Int_t deltaSeqNum = rHeader.seqnum - gret->lastSeqNum[rHeader.subtype];
-	if (deltaSeqNum < 1) {
-	  printf("Crystal %d - sequence numbers out of order.  Previous %d, now %d\n", rHeader.subtype,
-		 gret->lastSeqNum[rHeader.subtype], rHeader.seqnum);
-	  gret->seqNumOOO[rHeader.subtype]++;
-	} else if (deltaSeqNum > 1) {
-	  printf("Crystal %d - sequence numbers skipped.  Previous %d, now %d\n", rHeader.subtype,
-		 gret->lastSeqNum[rHeader.subtype], rHeader.seqnum);
-	  gret->seqNumSkipped[rHeader.subtype] += (deltaSeqNum-1);
-	  gret->timesSeqNumSkipped[rHeader.subtype]++;
-	}
-	gret->lastSeqNum[rHeader.subtype] = rHeader.seqnum;
-      }
-      printf("SN: %d\n", gret->lastSeqNum[rHeader.subtype]);
+      CheckSeqNum(rHeader.subtype, rHeader.seqnum);
+      CountType(rHeader.type);
     }
     break;
   case 4:
@@ -443,23 +466,8 @@ void GetData(FILE* inf, Int_t lastLength, Int_t lastSeqNum) {
       gret->g3Out.xtals[gret->g3Out.crystalMult()-1].rhSequence = rHeader.seqnum;
       gret->g3Out.xtals[gret->g3Out.crystalMult()-1].rhTS = rHeader.timestamp;
       gret->g3Out.xtals[gret->g3Out.crystalMult()-1].rhLength = rHeader.length;
-      gret->eventCnt[rHeader.subtype]++;
-      gret->typeCnt[rHeader.type]++;
-      if (gret->lastSeqNum[rHeader.subtype] == -1) {
-	gret->lastSeqNum[rHeader.subtype] = rHeader.seqnum;
-      } else {
-	Int_t deltaSeqNum = rHeader.seqnum - gret->lastSeqNum[rHeader.subtype];
-	if (gret->lastSeqNum[rHeader.subtype] == 65535) {
-	  deltaSeqNum = rHeader.seqnum + 65536 - gret->lastSeqNum[rHeader.subtype];
-	}
-	if (deltaSeqNum < 1) {
-	  gret->seqNumOOO[rHeader.subtype]++;
-	} else if (deltaSeqNum > 1) {
-	  gret->seqNumSkipped[rHeader.subtype] += (deltaSeqNum-1);
-	  gret->timesSeqNumSkipped[rHeader.subtype]++;
-	}
-	gret->lastSeqNum[rHeader.subtype] = rHeader.seqnum;
-      }
+      CheckSeqNum(rHeader.subtype, rHeader.seqnum);
+      CountType(rHeader.type);
     }
     break;
   case 2:
@@ -469,36 +477,21 @@ void GetData(FILE* inf, Int_t lastLength, Int_t lastSeqNum) {
       gret->g2Out.xtals[gret->g2Out.crystalMult()-1].rhSubType = rHeader.subtype;
       gret->g2Out.xtals[gret->g2Out.crystalMult()-1].rhSequence = rHeader.seqnum;
       gret->g2Out.xtals[gret->g2Out.crystalMult()-1].rhTS = rHeader.timestamp;
-      gret->eventCnt[rHeader.subtype]++;
-      gret->typeCnt[rHeader.type]++;
-      if (gret->lastSeqNum[rHeader.subtype] == -1) {
-	gret->lastSeqNum[rHeader.subtype] = rHeader.seqnum;
-      } else {
-	Int_t deltaSeqNum = rHeader.seqnum - gret->lastSeqNum[rHeader.subtype];
-	if (gret->lastSeqNum[rHeader.subtype] == 65535) {
-	  deltaSeqNum = rHeader.seqnum + 65536 - gret->lastSeqNum[rHeader.subtype];
-	}
-	if (deltaSeqNum < 1) {
-	  gret->seqNumOOO[rHeader.subtype]++;
-	} else if (deltaSeqNum > 1) {
-	  gret->seqNumSkipped[rHeader.subtype] += (deltaSeqNum-1);
-	  gret->timesSeqNumSkipped[rHeader.subtype]++;
-	}
-	gret->lastSeqNum[rHeader.subtype] = rHeader.seqnum;
-      }
+      CheckSeqNum(rHeader.subtype, rHeader.seqnum);
+      CountType(rHeader.type);
     }
     break;
   case 221: // JANUS DDAS data
     {
       fread(&junk, 1, rHeader.length, inf); // Skip the payload for the moment.
-      gret->typeCnt[rHeader.type]++;
+      CountType(rHeader.type);
     }
     break;
   default:
     {
       cout << "Routing Header type not recognized: " << rHeader.type << endl;
       fread(&junk, 1, rHeader.length, inf); // Skip the payload for the moment.
-      gret->typeCnt[rHeader.type]++;
+      CountType(rHeader.type);
       // LookForGoodData(inf, junk,lastLength, lastSeqNum);
     }
   }
@@ -563,13 +556,15 @@ void PrintHelpInformation() {
   printf("     Valid usage flags: -readCal <calFileName>\n");
   printf("                        -calibrationRun (fills calibration histograms, no Tree)\n");
   printf("                        -hole <X=1 to 120>  (for analyzing the files from a single Quad only if data is taken crystal-wise)\n");
-  printf("\n");
-  printf("  Output tree gdata has g2Out and g3Out\n");
-  printf("  Run tracking as a second pass step:  trackGreta -i <rootFile> -o tracked.root -trackingChat <chat>\n");
-  printf("                         Or parallel:  scripts/trackGretaParallel.sh -j N -i ... -o ... -trackingChat ...\n");
+  printf("                        -withHFC (read the input through ./GEB_HFC)\n");
+  printf("                        -coincWindow <ticks>  (default 50)\n");
   printf("\n");
   printf("  Note - if you give a path to a run with many subfiles, just give the first part of the file name (e.g. the part\n");
   printf("         that tab-completes and it will scan ALL files.  If you specify a hole number it will only scan the \n");
   printf("         corresponding four files (if present).  If after '-f' you give a complete filename it will only scan that.\n");
+  printf("\n");
+  printf("  Output tree gdata has g2Out and g3Out\n");
+  printf("  Run tracking as a second pass step:  trackGreta -i <rootFile> -o tracked.root -trackingChat <chat>\n");
+  printf("                         Or parallel:  scripts/trackGretaParallel.sh -j N -i ... -o ... -trackingChat ...\n");
 }
 

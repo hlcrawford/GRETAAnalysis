@@ -24,6 +24,7 @@ controlVariables::controlVariables() {
   holeNum = -1;
   calibrationRun = 0;
   hfc = 0;
+  coincWindow = 50;
 }
 
 /****************************************************/
@@ -36,6 +37,7 @@ void controlVariables::Initialize() {
   holeNum = -1;
   calibrationRun = 0;
   hfc = 0;
+  coincWindow = 50;
 }
 
 /****************************************************/
@@ -65,6 +67,14 @@ Int_t controlVariables::InterpretCommandLine(int argc, char *argv[]) {
     } else if (flag == "-withHFC") {
       hfc = 1;
       i++;
+    } else if (flag == "-coincWindow") {
+      /* 18 Dec 2026: override the coincidence window; omitted flag stays 50. */
+      if (i + 1 < argc) {
+	coincWindow = atoi(argv[i + 1]);
+	i += 2;
+      } else {
+	i++;
+      }
     } else  {
       cout << "Error -- unrecognized input flag: " << flag << endl;
       return -1;

@@ -27,6 +27,7 @@ class controlVariables : public TObject {
   Int_t holeNum;
   Int_t calibrationRun;
   Int_t hfc;
+  Int_t coincWindow; /* timestamp ticks; default 50 */
   
  public:
   controlVariables();

@@ -1,4 +1,5 @@
 #include "GRETA.h"
+#include <string.h>
 
 #define DEBUG 0
 #define KEEP_WAVEFORMS 0
@@ -826,7 +827,26 @@ void GRETA::ReadSegmentCenters(TString filename) {
   
   fclose(fp);
 }
-  
+
+/* 18 Dec 2026: segment-center lab position depends only on crystal and segment. */
+void GRETA::FillSegCenterLab() {
+  for (Int_t id=0; id<121; id++) {
+    for (Int_t seg=0; seg<36; seg++) {
+      segCenterLab[id][seg][0] = 0.;
+      segCenterLab[id][seg][1] = 0.;
+      segCenterLab[id][seg][2] = 0.;
+    }
+  }
+  for (Int_t id=1; id<121; id++) {
+    for (Int_t seg=0; seg<36; seg++) {
+      TVector3 xyz(segCenter[id%2][0][seg], segCenter[id%2][1][seg], segCenter[id%2][2][seg]);
+      TVector3 xyzLab = rot.crys2Lab(id, xyz);
+      segCenterLab[id][seg][0] = xyzLab.X();
+      segCenterLab[id][seg][1] = xyzLab.Y();
+      segCenterLab[id][seg][2] = xyzLab.Z();
+    }
+  }
+}
 
 Int_t GRETA::getMode3(FILE *inf, Int_t evtLength, Int_t subType, Int_t type) {
   gretaWaveformMsg wform;
@@ -985,14 +1005,30 @@ Int_t GRETA::analyzeMode3(g3CrystalEvent *g3) {
 
 Int_t GRETA::getMode2(FILE *inf, Int_t evtLength, Int_t subType) {
 
-  gretaIntPtMsg ipmsg;
-  Int_t siz = 0;
+  /* 18 Dec 2026: one read of the mode-2 record, then walk the buffer. */
+  if (evtLength <= 0) return 0;
+  if (evtLength > (Int_t)sizeof(gBuf)) {
+    printf("getMode2: event length %d larger than buffer, skipping\n", evtLength);
+    Int_t left = evtLength;
+    while (left > 0) {
+      Int_t n = left;
+      if (n > (Int_t)sizeof(gBuf)) n = (Int_t)sizeof(gBuf);
+      Int_t got = fread(gBuf, 1, n, inf);
+      if (got <= 0) break;
+      left -= got;
+    }
+    return 0;
+  }
 
-  Int_t bytesRead = 0;
-  
-  siz = fread(&ipmsg, 1, sizeof(gretaIntPtMsg), inf);
-  bytesRead = siz;
-  // printf("bytesRead %d\n", bytesRead);
+  Int_t siz = fread(gBuf, 1, evtLength, inf);
+  if (siz < (Int_t)sizeof(gretaIntPtMsg)) {
+    printf("getMode2: short read %d of %d\n", siz, evtLength);
+    return 0;
+  }
+
+  gretaIntPtMsg ipmsg;
+  memcpy(&ipmsg, gBuf, sizeof(gretaIntPtMsg));
+  Int_t bytesRead = (Int_t)sizeof(gretaIntPtMsg);
   
   if (DEBUG) {
     printf("Decomp message!\n"); 
@@ -1008,21 +1044,28 @@ Int_t GRETA::getMode2(FILE *inf, Int_t evtLength, Int_t subType) {
   static vector<intPt> intpts;
   intPtFits.clear();
   intpts.clear();
-  intPtFits.reserve(static_cast<size_t>(ipmsg.num_fits));
+  if (ipmsg.num_fits > 0) intPtFits.reserve(ipmsg.num_fits);
 
   intPtFit ipfit;
   intPt ip;
+  Int_t truncated = 0;
 
   for (Int_t i=0; i<ipmsg.num_fits; i++) {
-    siz = fread(&ipfit, 1, sizeof(intPtFit), inf);
+    if (bytesRead + (Int_t)sizeof(intPtFit) > siz) { truncated = 1; break; }
+    memcpy(&ipfit, gBuf + bytesRead, sizeof(intPtFit));
+    bytesRead += (Int_t)sizeof(intPtFit);
     intPtFits.push_back(ipfit);
-    bytesRead += siz;
 
     for (Int_t j=0; j<(ipfit.num_interactions); j++) {
-      siz = fread(&ip, 1, sizeof(intPt), inf);
+      if (bytesRead + (Int_t)sizeof(intPt) > siz) { truncated = 1; break; }
+      memcpy(&ip, gBuf + bytesRead, sizeof(intPt));
+      bytesRead += (Int_t)sizeof(intPt);
       intpts.push_back(ip);
-      bytesRead += siz;
     }
+    if (truncated) break;
+  }
+  if (truncated) {
+    printf("getMode2: interaction points past end of record (crystal %d)\n", subType);
   }
   
   g2X.Reset();
@@ -1062,7 +1105,13 @@ Int_t GRETA::getMode2(FILE *inf, Int_t evtLength, Int_t subType) {
       g2Xip.seg = (intpts[ipIndex].seg);
       g2Xip.xyzCrystal = TVector3((intpts[ipIndex].x), (intpts[ipIndex].y), (intpts[ipIndex].z));
       g2Xip.xyzLab = rot.crys2Lab(subType, g2Xip.xyzCrystal);
-      g2Xip.xyzLabSeg = rot.crys2Lab(subType, TVector3(segCenter[subType%2][0][g2Xip.seg], segCenter[subType%2][1][g2Xip.seg], segCenter[subType%2][2][g2Xip.seg]));
+      if (subType >= 0 && subType < 121 && g2Xip.seg >= 0 && g2Xip.seg < 36) {
+	g2Xip.xyzLabSeg.SetXYZ(segCenterLab[subType][g2Xip.seg][0],
+			       segCenterLab[subType][g2Xip.seg][1],
+			       segCenterLab[subType][g2Xip.seg][2]);
+      } else {
+	g2Xip.xyzLabSeg.SetXYZ(0., 0., 0.);
+      }
       g2Xip.e = (intpts[ipIndex].e);
       if (g2Xip.e > maxE) { maxE = g2Xip.e;  maxIndex = ipIndex; }
       g2X.intPts.push_back(g2Xip);
@@ -1077,14 +1126,15 @@ Int_t GRETA::getMode2(FILE *inf, Int_t evtLength, Int_t subType) {
   /* doppler filled once per coincidence in applyDopplerCorrection() */
 
   /* Mode 2+3 appends the waveform to the Mode2 basically */
+  /* 18 Dec 2026: record is already read; KEEP_WAVEFORMS 0 leaves the traces in the buffer. */
 
   // printf("Length used %d\n", bytesRead);
-  if (evtLength - bytesRead != 0) {
+  if (KEEP_WAVEFORMS && (siz - bytesRead) > 80) {
     // printf("I still have data, probably waveforms...\n");
 
     uint16_t wfLength[40];
-    siz = fread(wfLength, 1, 2*40, inf);
-    bytesRead += siz;
+    memcpy(wfLength, gBuf + bytesRead, 2*40);
+    bytesRead += 2*40;
 
     /* Get total compressed length of waveforms */
     Int_t sumCompressedLengths = 0;
@@ -1092,23 +1142,26 @@ Int_t GRETA::getMode2(FILE *inf, Int_t evtLength, Int_t subType) {
     for (Int_t i=0; i<40; i++) {
       sumCompressedLengths += ntohs(wfLength[i]);
     }
-    if (sumCompressedLengths*4 != evtLength - bytesRead) {
-      printf("Compressed waveform lengths do not match expected, %u != %u\n", sumCompressedLengths*4, evtLength - bytesRead);
+    if (sumCompressedLengths*4 != siz - bytesRead) {
+      printf("Compressed waveform lengths do not match expected, %u != %u\n", sumCompressedLengths*4, siz - bytesRead);
     }
-    uint32_t wfData[16400];
-    fread(wfData, 4, sumCompressedLengths, inf);
-    for (Int_t i=0; i<sumCompressedLengths; i++) {
-     wfData[i] = ntohl(wfData[i]);
-    }
-    uint32_t *temp32 = (wfData);
-    for (Int_t ch=0; ch<40; ch++) {
-      int16_t trTemp[5000] = {0};
-      unsigned char* tmp = (unsigned char*)(trTemp);
-      sumDecompressionErrs += dptc_unpack16(temp32, ntohs(wfLength[ch]), (uint16_t*)( &trTemp ), 192, 16);
-      for (Int_t l=0; l<192; l++) {
-    	g2X.tr[ch].push_back(trTemp[l]);
+    if (sumCompressedLengths > 0 && sumCompressedLengths <= 16400 &&
+	bytesRead + sumCompressedLengths*4 <= siz) {
+      uint32_t wfData[16400];
+      memcpy(wfData, gBuf + bytesRead, sumCompressedLengths*4);
+      for (Int_t i=0; i<sumCompressedLengths; i++) {
+	wfData[i] = ntohl(wfData[i]);
       }
-      temp32 += ntohs(wfLength[ch]);      
+      uint32_t *temp32 = (wfData);
+      for (Int_t ch=0; ch<40; ch++) {
+	int16_t trTemp[5000] = {0};
+	unsigned char* tmp = (unsigned char*)(trTemp);
+	sumDecompressionErrs += dptc_unpack16(temp32, ntohs(wfLength[ch]), (uint16_t*)( &trTemp ), 192, 16);
+	for (Int_t l=0; l<192; l++) {
+	  g2X.tr[ch].push_back(trTemp[l]);
+	}
+	temp32 += ntohs(wfLength[ch]);
+      }
     }
   }
   
